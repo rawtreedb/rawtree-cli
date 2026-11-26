@@ -347,35 +347,53 @@ fn check_status(resp: Response) -> Result<()> {
     Err(format_server_error(&text, status.as_u16()))
 }
 
-// RawTree API errors carry both a machine-readable code and a message.
-// A private deployment's proxy may also respond with HTTP 403.
+/// A non-success response from the API.
+///
+/// RawTree API errors carry both a machine-readable code and a message
+/// (`structured`); a private deployment's proxy may also respond with HTTP 403.
 #[derive(Debug)]
-struct ApiResponseError(String);
+pub struct ServerError {
+    pub status: u16,
+    message: String,
+    pub structured: bool,
+}
 
-impl std::fmt::Display for ApiResponseError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
+impl ServerError {
+    /// The server error behind `error`, if one caused it.
+    pub fn of(error: &anyhow::Error) -> Option<&Self> {
+        error.chain().find_map(|cause| cause.downcast_ref())
     }
 }
 
+impl std::fmt::Display for ServerError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Server error ({}): {}", self.status, self.message)
+    }
+}
+
+impl std::error::Error for ServerError {}
+
 fn format_server_error(body: &str, status: u16) -> anyhow::Error {
     let Ok(json) = serde_json::from_str::<Value>(body) else {
-        return anyhow::anyhow!("Server error ({status}): {body}");
+        return ServerError {
+            status,
+            message: body.to_owned(),
+            structured: false,
+        }
+        .into();
     };
     let code = json["error"].as_str().filter(|s| !s.is_empty());
     let detail = json["message"].as_str().filter(|s| !s.is_empty());
-    let mut message = format!(
-        "Server error ({status}): {}",
-        detail.or(code).unwrap_or("Unknown error")
-    );
+    let mut message = detail.or(code).unwrap_or("Unknown error").to_owned();
     if let Some(hint) = json["hint"].as_str().filter(|hint| !hint.is_empty()) {
         message.push_str(&format!("\nHint: {hint}"));
     }
-    if code.is_some() && detail.is_some() {
-        anyhow::Error::msg(ApiResponseError(message))
-    } else {
-        anyhow::Error::msg(message)
+    ServerError {
+        status,
+        message,
+        structured: code.is_some() && detail.is_some(),
     }
+    .into()
 }
 
 #[cfg(test)]

@@ -2,7 +2,7 @@ use super::{
     handle_response,
     regions::Region,
     routing::{before_deadline, valid_routing, with_scope_headers},
-    ApiClient, ApiResponseError, Selector,
+    ApiClient, Selector, ServerError,
 };
 use anyhow::{Context, Result};
 use reqwest::{blocking::RequestBuilder, Method, StatusCode};
@@ -63,7 +63,7 @@ fn load_catalogs(requests: Vec<RequestBuilder>, deadline: Instant) -> Result<Vec
                                         Err(error)
                                             if status == StatusCode::UNAUTHORIZED
                                                 || (status == StatusCode::FORBIDDEN
-                                                    && error.is::<ApiResponseError>()) =>
+                                                    && ServerError::of(&error).is_some_and(|e| e.structured)) =>
                                         {
                                             return Err(error);
                                         }
