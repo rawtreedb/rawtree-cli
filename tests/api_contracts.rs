@@ -698,25 +698,36 @@ fn workflow_logs_show_the_query_error_message() {
 
 #[test]
 fn workflow_runs_show_why_a_run_failed() {
-    let run = |id: &str, status: &str, error: Value| {
+    let run = |id: &str, status: &str| {
         json!({"id": id, "workflow_id": "wf-1", "query_id": "q", "source": "manual", "status": status,
             "started_at": "2026-10-01T00:00:00Z", "finished_at": "2026-10-01T00:00:01Z",
-            "deliveries": [], "parameters": {}, "error": error})
+            "deliveries": [], "parameters": {}})
     };
+    let mut with_hint = run("run-1", "failed");
+    with_hint["error"] = json!({"code": "query_failed", "message": "Table missing not found.",
+        "hint": "Check the table name."});
+    let mut without_hint = run("run-2", "failed");
+    without_hint["error"] =
+        json!({"code": "query_failed", "message": "Syntax error.", "hint": null});
+    let mut succeeded = run("run-3", "completed");
+    succeeded["error"] = Value::Null;
+    // Servers without run errors omit the field.
+    let older_server = run("run-4", "failed");
     let stdout = run_workflow_human(
         &["workflow", "runs", "wf-1"],
         "GET",
         &format!("/v1/workflows/wf-1/runs?{WORKFLOW_SCOPE}"),
-        json!({"runs": [
-            run("run-1", "failed", json!({"code": "query_failed", "message": "Table missing not found.", "hint": null})),
-            run("run-2", "completed", Value::Null),
-        ], "next_cursor": null}),
+        json!({"runs": [with_hint, without_hint, succeeded, older_server], "next_cursor": null}),
     );
-    assert!(
-        stdout.contains("query_failed: Table missing not found."),
-        "{stdout}"
-    );
-    assert!(stdout.contains("run-2"), "{stdout}");
+    for expected in [
+        "query_failed: Table missing not found. Hint: Check the table name.",
+        "query_failed: Syntax error.",
+        "run-3",
+        "run-4",
+    ] {
+        assert!(stdout.contains(expected), "missing {expected}: {stdout}");
+    }
+    assert!(!stdout.contains("Syntax error. Hint"), "{stdout}");
 }
 
 #[test]
