@@ -1550,7 +1550,7 @@ dependencies = [
 
 [[package]]
 name = "rawtree-cli"
-version = "0.8.6"
+version = "0.8.7"
 dependencies = [
  "anyhow",
  "axoupdater",
