@@ -89,6 +89,27 @@ struct WorkflowRun {
     status: String,
     started_at: String,
     finished_at: Option<String>,
+    error: Option<WorkflowError>,
+}
+
+/// Why a run's query failed, as the server reports it.
+#[derive(Deserialize)]
+struct WorkflowError {
+    code: String,
+    message: Option<String>,
+    hint: Option<String>,
+}
+
+/// `code: message Hint: hint`, as much of it as the server reported.
+fn describe_error(code: &str, message: Option<&str>, hint: Option<&str>) -> String {
+    let mut text = code.to_owned();
+    if let Some(message) = message {
+        text.push_str(&format!(": {message}"));
+    }
+    if let Some(hint) = hint {
+        text.push_str(&format!(" Hint: {hint}"));
+    }
+    text
 }
 
 #[derive(Deserialize)]
@@ -107,6 +128,8 @@ struct WorkflowLog {
     sink_type: Option<String>,
     status_code: Option<u16>,
     error_code: Option<String>,
+    error_message: Option<String>,
+    error_hint: Option<String>,
     duration_ms: Option<u64>,
     match_count: Option<u64>,
     written_rows: Option<u64>,
@@ -502,14 +525,20 @@ pub fn runs(
             println!("No runs found.");
         } else {
             let mut table = new_cli_table();
-            table.set_header(vec!["started", "finished", "source", "status", "id"]);
+            table.set_header(vec![
+                "started", "finished", "source", "status", "id", "error",
+            ]);
             for run in &resp.runs {
+                let error = run.error.as_ref().map_or_else(String::new, |error| {
+                    describe_error(&error.code, error.message.as_deref(), error.hint.as_deref())
+                });
                 table.add_row(vec![
                     Cell::new(&run.started_at),
                     Cell::new(run.finished_at.as_deref().unwrap_or("—")),
                     Cell::new(&run.source),
                     Cell::new(&run.status),
                     Cell::new(&run.id),
+                    Cell::new(error),
                 ]);
             }
             println!("{table}");
@@ -548,8 +577,15 @@ fn log_detail(log: &WorkflowLog) -> String {
     if let Some(status) = log.status_code {
         parts.push(format!("status={status}"));
     }
-    if let Some(error) = &log.error_code {
-        parts.push(format!("error={error}"));
+    if let Some(code) = &log.error_code {
+        parts.push(format!(
+            "error={}",
+            describe_error(
+                code,
+                log.error_message.as_deref(),
+                log.error_hint.as_deref()
+            )
+        ));
     }
     if let Some(matches) = log.match_count {
         parts.push(format!("matches={matches}"));

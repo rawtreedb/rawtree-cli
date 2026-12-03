@@ -666,6 +666,86 @@ fn workflow_runs_and_logs_pass_pagination_and_time_window() {
 }
 
 #[test]
+fn workflow_logs_show_the_query_error_message() {
+    let stdout = run_workflow_human(
+        &[
+            "workflow",
+            "logs",
+            "wf-1",
+            "--start-time",
+            "2026-10-01T00:00:00Z",
+            "--end-time",
+            "2026-10-01T01:00:00Z",
+        ],
+        "GET",
+        &format!("/v1/workflows/wf-1/logs?{WORKFLOW_SCOPE}&from=1790812800000&to=1790816400000"),
+        json!({"logs": [
+            {"event_id": "e1", "event_type": "workflow.evaluation_failed", "timestamp_ms": 1790812800000i64,
+             "workflow_revision": 1, "outcome": "error", "run_id": "run-1",
+             "error_code": "query_failed", "error_message": "Table missing not found.",
+             "error_hint": "Check the table name.", "duration_ms": 4},
+            {"event_id": "e2", "event_type": "workflow.evaluation_interrupted", "timestamp_ms": 1790812800000i64,
+             "workflow_revision": 1, "outcome": "interrupted", "run_id": "run-2",
+             "error_code": "evaluation_interrupted"}
+        ], "next_cursor": null, "from": 1790812800000i64, "to": 1790816400000i64}),
+    );
+    assert!(
+        stdout.contains("error=query_failed: Table missing not found. Hint: Check the table name."),
+        "{stdout}"
+    );
+    assert!(stdout.contains("error=evaluation_interrupted"), "{stdout}");
+}
+
+#[test]
+fn workflow_runs_show_why_a_run_failed() {
+    let run = |id: &str, status: &str| {
+        json!({"id": id, "workflow_id": "wf-1", "query_id": "q", "source": "manual", "status": status,
+            "started_at": "2026-10-01T00:00:00Z", "finished_at": "2026-10-01T00:00:01Z",
+            "deliveries": [], "parameters": {}})
+    };
+    let mut with_hint = run("run-1", "failed");
+    with_hint["error"] = json!({"code": "query_failed", "message": "Table missing not found.",
+        "hint": "Check the table name."});
+    let mut without_hint = run("run-2", "failed");
+    without_hint["error"] =
+        json!({"code": "query_failed", "message": "Syntax error.", "hint": null});
+    let mut succeeded = run("run-3", "completed");
+    succeeded["error"] = Value::Null;
+    // Servers without run errors omit the field.
+    let older_server = run("run-4", "failed");
+    let stdout = run_workflow_human(
+        &["workflow", "runs", "wf-1"],
+        "GET",
+        &format!("/v1/workflows/wf-1/runs?{WORKFLOW_SCOPE}"),
+        json!({"runs": [with_hint, without_hint, succeeded, older_server], "next_cursor": null}),
+    );
+    // Each run's own row carries its error, or none.
+    let row = |id: &str| {
+        stdout
+            .lines()
+            .find(|line| line.contains(id))
+            .unwrap_or_else(|| panic!("missing {id}: {stdout}"))
+            .to_owned()
+    };
+    let error_cell = |id: &str| {
+        row(id)
+            .rsplit('┆')
+            .next()
+            .unwrap_or_default()
+            .trim_end_matches('│')
+            .trim()
+            .to_owned()
+    };
+    assert_eq!(
+        error_cell("run-1"),
+        "query_failed: Table missing not found. Hint: Check the table name."
+    );
+    assert_eq!(error_cell("run-2"), "query_failed: Syntax error.");
+    assert_eq!(error_cell("run-3"), "");
+    assert_eq!(error_cell("run-4"), "");
+}
+
+#[test]
 fn workflow_commands_require_a_cluster() {
     let (output, _, _) = common::run_cli(
         &[],
