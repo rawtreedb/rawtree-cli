@@ -719,15 +719,30 @@ fn workflow_runs_show_why_a_run_failed() {
         &format!("/v1/workflows/wf-1/runs?{WORKFLOW_SCOPE}"),
         json!({"runs": [with_hint, without_hint, succeeded, older_server], "next_cursor": null}),
     );
-    for expected in [
-        "query_failed: Table missing not found. Hint: Check the table name.",
-        "query_failed: Syntax error.",
-        "run-3",
-        "run-4",
-    ] {
-        assert!(stdout.contains(expected), "missing {expected}: {stdout}");
-    }
-    assert!(!stdout.contains("Syntax error. Hint"), "{stdout}");
+    // Each run's own row carries its error, or none.
+    let row = |id: &str| {
+        stdout
+            .lines()
+            .find(|line| line.contains(id))
+            .unwrap_or_else(|| panic!("missing {id}: {stdout}"))
+            .to_owned()
+    };
+    let error_cell = |id: &str| {
+        row(id)
+            .rsplit('┆')
+            .next()
+            .unwrap_or_default()
+            .trim_end_matches('│')
+            .trim()
+            .to_owned()
+    };
+    assert_eq!(
+        error_cell("run-1"),
+        "query_failed: Table missing not found. Hint: Check the table name."
+    );
+    assert_eq!(error_cell("run-2"), "query_failed: Syntax error.");
+    assert_eq!(error_cell("run-3"), "");
+    assert_eq!(error_cell("run-4"), "");
 }
 
 #[test]
