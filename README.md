@@ -391,6 +391,17 @@ rtree query --json --sql "SELECT * FROM events LIMIT 10"
 As with `format`, provide SQL once. Stdin also works with `--sql -`, `--query -`,
 or `-q -`.
 
+Bind `{name:Type}` placeholders with `--param NAME=VALUE`, once per placeholder.
+RawTree parses each value as the placeholder's type, so values never become SQL:
+
+```sh
+rtree query "SELECT * FROM events WHERE id = {id:UInt64} AND ts >= {from:DateTime}" \
+  --param id=42 --param "from=2026-01-01 00:00:00"
+```
+
+Write arrays and maps in their SQL text form, such as `--param "tags=['a','b']"`.
+Only read queries and `INSERT ... SELECT` accept parameters.
+
 ### Data ingestion
 
 ```sh

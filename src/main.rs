@@ -685,6 +685,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             database,
             sql_positional,
             sql,
+            params,
             limit,
         } => {
             let effective_org = resolve_effective_org(&client, cli_org.clone());
@@ -695,7 +696,10 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 &database,
                 effective_org.as_deref(),
                 effective_cluster.as_deref(),
-                &sql,
+                commands::query::Statement {
+                    sql: &sql,
+                    parameters: &params,
+                },
                 limit,
                 json,
             )
