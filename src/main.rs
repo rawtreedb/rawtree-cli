@@ -688,6 +688,8 @@ fn run(cli: Cli) -> Result<ExitCode> {
             params,
             limit,
         } => {
+            // Reject bad input before any lookup, stdin read, or request.
+            let parameters = commands::query::QueryParameters::from_bindings(params)?;
             let effective_org = resolve_effective_org(&client, cli_org.clone());
             let database = resolve_database(database)?;
             let sql = resolve_sql(sql_positional, sql)?;
@@ -698,7 +700,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 effective_cluster.as_deref(),
                 commands::query::Statement {
                     sql: &sql,
-                    parameters: &params,
+                    parameters: &parameters,
                 },
                 limit,
                 json,

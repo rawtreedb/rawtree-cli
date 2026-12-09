@@ -228,6 +228,15 @@ fn cli_data_and_api_key_flow_through_real_platform() {
         queried["data"],
         json!([{"event_id": "cli-live-1", "value": 42}])
     );
+    let bound = cli.json(&[
+        "query",
+        "--database",
+        &database,
+        "SELECT value FROM events WHERE event_id = {id:String}",
+        "--param",
+        "id=cli-live-1",
+    ]);
+    assert_eq!(bound["data"], json!([{"value": 42}]));
 
     let key = cli.json(&[
         "api-key",

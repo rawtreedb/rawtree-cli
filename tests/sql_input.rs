@@ -126,3 +126,19 @@ fn query_rejects_malformed_and_repeated_params_without_a_request() {
         assert!(bodies.is_empty(), "{param}");
     }
 }
+
+#[test]
+fn query_rejects_repeated_params_before_resolving_organization_or_database() {
+    let args = [
+        "query",
+        "SELECT {n:UInt32}",
+        "--param",
+        "n=1",
+        "--param",
+        "n=2",
+    ];
+    let (output, _, bodies) = common::run_cli(&[], &args, &json!({"token": "rt_fixture"}));
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("--param n is given more than once"));
+    assert!(bodies.is_empty());
+}

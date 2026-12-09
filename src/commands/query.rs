@@ -4,6 +4,7 @@ use std::str::FromStr;
 
 use anyhow::Result;
 use console::style;
+use serde::Serialize;
 use serde_json::json;
 use serde_json::{Map, Value};
 
@@ -32,26 +33,35 @@ impl FromStr for QueryParameter {
     }
 }
 
+/// Placeholder values with unique names, sent as the `parameters` object of
+/// `POST /v1/query`.
+#[derive(Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(transparent)]
+pub struct QueryParameters(BTreeMap<String, String>);
+
+impl QueryParameters {
+    /// Rejects a repeated name rather than letting the last value win, so a
+    /// typo cannot change which value the query uses.
+    pub fn from_bindings(bindings: Vec<QueryParameter>) -> Result<Self> {
+        let mut values = BTreeMap::new();
+        for QueryParameter { name, value } in bindings {
+            if values.contains_key(&name) {
+                return Err(output::coded_error(
+                    "validation_error",
+                    format!("--param {name} is given more than once. Pass each parameter once."),
+                    2,
+                ));
+            }
+            values.insert(name, value);
+        }
+        Ok(Self(values))
+    }
+}
+
 /// SQL to run and the values for its placeholders.
 pub struct Statement<'a> {
     pub sql: &'a str,
-    pub parameters: &'a [QueryParameter],
-}
-
-/// The request's `parameters` object. A repeated name is an error rather than
-/// a silent override, so a typo cannot change which value the query uses.
-fn parameters_object(parameters: &[QueryParameter]) -> Result<BTreeMap<&str, &str>> {
-    let mut object = BTreeMap::new();
-    for QueryParameter { name, value } in parameters {
-        if object.insert(name.as_str(), value.as_str()).is_some() {
-            return Err(output::coded_error(
-                "validation_error",
-                format!("--param {name} is given more than once. Pass each parameter once."),
-                2,
-            ));
-        }
-    }
-    Ok(object)
+    pub parameters: &'a QueryParameters,
 }
 
 #[derive(Default)]
@@ -79,8 +89,8 @@ pub fn query(
     };
 
     let mut body = json!({ "sql": sql });
-    if !parameters.is_empty() {
-        body["parameters"] = json!(parameters_object(parameters)?);
+    if !parameters.0.is_empty() {
+        body["parameters"] = json!(parameters);
     }
 
     let path = org::database_scoped_path(database, "/query", organization, cluster);
