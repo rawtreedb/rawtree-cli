@@ -36,14 +36,7 @@ fn apply_database_create_config(
     ids: (Option<String>, Option<String>),
 ) {
     cfg.default_database = Some(resp.database.name.clone());
-    let organization_id = ids
-        .0
-        .or_else(|| organization.and_then(|name| cfg.saved_organization_id(name)));
-    cfg.set_default_organization(organization.map(str::to_string), organization_id);
-    if let Some(cluster) = cluster {
-        let cluster_id = ids.1.or_else(|| cfg.saved_cluster_id(cluster));
-        cfg.set_default_cluster(Some(cluster.to_string()), cluster_id);
-    }
+    cfg.select_scope(organization, cluster, ids);
 }
 
 pub fn list(client: &ApiClient, json_mode: bool) -> Result<()> {
@@ -79,10 +72,10 @@ pub fn create(
         body["s3_storage"] = storage;
     }
     let resp: CreateDatabaseResponse = client.post("/v1/databases", &body)?;
+    // OAuth takes the config lock when resolving IDs. Finish before locking for the write.
+    let ids = client.resolve_scope_ids().unwrap_or_default();
     let _config_lock = config::lock()?;
     let mut cfg = config::load()?;
-    // Best effort: without IDs the names keep resolving on each request.
-    let ids = client.resolve_scope_ids().unwrap_or_default();
     apply_database_create_config(&mut cfg, &resp, organization, cluster, ids);
     config::save(&cfg)?;
     output::print_result(&resp, json_mode, |resp| {

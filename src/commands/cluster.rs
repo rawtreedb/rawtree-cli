@@ -101,8 +101,12 @@ struct DeleteClusterResponse {
 }
 
 fn is_default_cluster(cfg: &Config, name: &str, cluster_id: &str) -> bool {
-    cfg.default_cluster_id.as_deref() == Some(cluster_id)
-        || matches!(cfg.default_cluster.as_deref(), Some(current) if current == name || current == cluster_id)
+    match cfg.default_cluster_id.as_deref() {
+        Some(saved_id) => saved_id == cluster_id,
+        None => {
+            matches!(cfg.default_cluster.as_deref(), Some(current) if current == name || current == cluster_id)
+        }
+    }
 }
 
 fn rename_default_cluster(cfg: &mut Config, old_name: &str, cluster_id: &str, new_name: &str) {
@@ -354,11 +358,16 @@ pub fn sizes(client: &ApiClient, json_mode: bool) -> Result<()> {
 }
 
 /// `scoped` carries the organization to look `name` up in.
-pub fn use_cluster(scoped: &ApiClient, name: &str, json_mode: bool) -> Result<()> {
-    let (_, cluster_id) = scoped.resolve_scope_ids()?;
+pub fn use_cluster(
+    scoped: &ApiClient,
+    organization: Option<&str>,
+    name: &str,
+    json_mode: bool,
+) -> Result<()> {
+    let ids = scoped.resolve_scope_ids()?;
     let _config_lock = config::lock()?;
     let mut cfg = config::load()?;
-    cfg.set_default_cluster(Some(name.to_string()), cluster_id);
+    cfg.select_scope(organization, Some(name), ids);
     config::save(&cfg)?;
 
     output::print_result(&json!({"default_cluster": name}), json_mode, |_| {
@@ -924,9 +933,9 @@ mod tests {
             assert_eq!(cfg.default_cluster.as_deref(), Some("analytics"));
             assert_eq!(cfg.default_cluster_id.as_deref(), Some("cluster-id"));
         }
-        let mut cfg = config_with_default_cluster("other", Some("other-id"));
+        let mut cfg = config_with_default_cluster("production", Some("other-id"));
         rename_default_cluster(&mut cfg, "production", "cluster-id", "analytics");
-        assert_eq!(cfg.default_cluster.as_deref(), Some("other"));
+        assert_eq!(cfg.default_cluster.as_deref(), Some("production"));
         assert_eq!(cfg.default_cluster_id.as_deref(), Some("other-id"));
     }
 
@@ -942,9 +951,9 @@ mod tests {
             assert_eq!(cfg.default_cluster, None);
             assert_eq!(cfg.default_cluster_id, None);
         }
-        let mut cfg = config_with_default_cluster("other", Some("other-id"));
+        let mut cfg = config_with_default_cluster("production", Some("other-id"));
         clear_default_cluster_if_deleted(&mut cfg, "production", "cluster-id");
-        assert_eq!(cfg.default_cluster.as_deref(), Some("other"));
+        assert_eq!(cfg.default_cluster.as_deref(), Some("production"));
         assert_eq!(cfg.default_cluster_id.as_deref(), Some("other-id"));
     }
 

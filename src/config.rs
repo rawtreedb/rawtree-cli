@@ -38,6 +38,30 @@ impl Config {
         self.default_organization_id = id;
     }
 
+    /// Store the chosen cluster together with its owner. Without a fresh ID,
+    /// reuse a saved one only while its name and parent still match.
+    pub fn select_scope(
+        &mut self,
+        organization: Option<&str>,
+        cluster: Option<&str>,
+        (organization_id, cluster_id): (Option<String>, Option<String>),
+    ) {
+        let organization_id = organization_id
+            .or_else(|| organization.and_then(|name| self.saved_organization_id(name)));
+        let same_owner = match (&self.default_organization_id, &organization_id) {
+            (Some(saved), Some(selected)) => saved == selected,
+            _ => self.default_organization.as_deref() == organization,
+        };
+        if !same_owner {
+            self.default_cluster_id = None;
+        }
+        self.set_default_organization(organization.map(str::to_owned), organization_id);
+        if let Some(cluster) = cluster {
+            let cluster_id = cluster_id.or_else(|| self.saved_cluster_id(cluster));
+            self.set_default_cluster(Some(cluster.to_owned()), cluster_id);
+        }
+    }
+
     /// The saved ID for `name`, for when a fresh lookup could not confirm it.
     pub fn saved_organization_id(&self, name: &str) -> Option<String> {
         self.default_organization

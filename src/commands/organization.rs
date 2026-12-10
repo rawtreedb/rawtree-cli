@@ -23,8 +23,12 @@ struct DeleteOrganizationResponse {
 }
 
 fn is_default_org(cfg: &Config, name: &str, id: &str) -> bool {
-    cfg.default_organization_id.as_deref() == Some(id)
-        || matches!(cfg.default_organization.as_deref(), Some(current) if current == name || current == id)
+    match cfg.default_organization_id.as_deref() {
+        Some(saved_id) => saved_id == id,
+        None => {
+            matches!(cfg.default_organization.as_deref(), Some(current) if current == name || current == id)
+        }
+    }
 }
 
 fn rename_default_org(cfg: &mut Config, old_name: &str, id: &str, new_name: &str) {
@@ -184,9 +188,9 @@ mod tests {
 
     #[test]
     fn renamed_default_org_preserves_non_matching_default() {
-        let mut cfg = config_with("team_other", Some("other-id"));
+        let mut cfg = config_with("team_old", Some("other-id"));
         rename_default_org(&mut cfg, "team_old", "org-id", "team_new");
-        assert_eq!(cfg.default_organization.as_deref(), Some("team_other"));
+        assert_eq!(cfg.default_organization.as_deref(), Some("team_old"));
         assert_eq!(cfg.default_organization_id.as_deref(), Some("other-id"));
     }
 
@@ -202,10 +206,10 @@ mod tests {
 
     #[test]
     fn default_org_after_delete_keeps_non_matching_default() {
-        let mut cfg = config_with("team_other", Some("other-id"));
+        let mut cfg = config_with("team_old", Some("other-id"));
         let next = Some(("team_next".to_string(), "next-id".to_string()));
         default_org_after_delete(&mut cfg, "team_old", "org-id", next);
-        assert_eq!(cfg.default_organization.as_deref(), Some("team_other"));
+        assert_eq!(cfg.default_organization.as_deref(), Some("team_old"));
         assert_eq!(cfg.default_organization_id.as_deref(), Some("other-id"));
         assert_eq!(cfg.default_cluster_id.as_deref(), Some("cluster-id"));
     }

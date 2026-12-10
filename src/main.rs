@@ -9,7 +9,7 @@ mod org;
 mod output;
 mod s3_storage;
 
-use std::cell::Cell;
+use std::cell::RefCell;
 use std::io::{self, IsTerminal, Read};
 use std::process::ExitCode;
 
@@ -88,6 +88,13 @@ struct Choice {
 }
 
 impl Choice {
+    fn selector(&self) -> Selector {
+        match &self.saved_id {
+            Some(id) => Selector::Id(id.clone()),
+            None => Selector::parse(&self.name),
+        }
+    }
+
     fn name(&self) -> &str {
         &self.name
     }
@@ -113,7 +120,7 @@ fn choose(
 struct Selection {
     organization: Option<Choice>,
     cluster: Option<Choice>,
-    used_saved_ids: Cell<bool>,
+    saved_scope: RefCell<Option<Scope>>,
 }
 
 impl Selection {
@@ -134,7 +141,7 @@ impl Selection {
                 cfg.default_organization_id,
             ),
             cluster: choose(cli_cluster.or(env_cluster), cfg.default_cluster, cluster_id),
-            used_saved_ids: Cell::new(false),
+            saved_scope: RefCell::default(),
         }
     }
 
@@ -158,27 +165,23 @@ impl Selection {
         })
     }
 
-    fn selector(&self, choice: &Choice) -> Selector {
-        match &choice.saved_id {
-            Some(id) => {
-                self.used_saved_ids.set(true);
-                Selector::Id(id.clone())
-            }
-            None => Selector::parse(&choice.name),
-        }
-    }
-
     fn organization_selector(&self) -> Option<Selector> {
-        self.organization
-            .as_ref()
-            .map(|choice| self.selector(choice))
+        self.scope(self.organization.as_ref(), None).organization
     }
 
     fn scope(&self, organization: Option<&Choice>, cluster: Option<&Choice>) -> Scope {
-        Scope {
-            organization: organization.map(|choice| self.selector(choice)),
-            cluster: cluster.map(|choice| self.selector(choice)),
-        }
+        let scope = Scope {
+            organization: organization.map(Choice::selector),
+            cluster: cluster.map(Choice::selector),
+        };
+        let saved_cluster = cluster.and_then(|choice| choice.saved_id.clone());
+        let uses_saved_id =
+            saved_cluster.is_some() || organization.is_some_and(|c| c.saved_id.is_some());
+        *self.saved_scope.borrow_mut() = uses_saved_id.then(|| Scope {
+            organization: scope.organization.clone(),
+            cluster: saved_cluster.map(Selector::Id),
+        });
+        scope
     }
 
     /// A client acting on the effective organization and the chosen cluster.
@@ -197,17 +200,8 @@ impl Selection {
     ) -> anyhow::Error {
         let refused =
             ServerError::of(&error).is_some_and(|error| (400..500).contains(&error.status));
-        if !(self.used_saved_ids.get() && refused) {
+        let Some(saved) = self.saved_scope.take().filter(|_| refused) else {
             return error;
-        }
-        let organization = self.effective_organization(client);
-        let saved = Scope {
-            organization: organization.as_ref().map(|choice| self.selector(choice)),
-            cluster: self
-                .cluster
-                .as_ref()
-                .and_then(|choice| choice.saved_id.clone())
-                .map(Selector::Id),
         };
         if !matches!(client.can_access(&saved), Ok(false)) {
             return error;
@@ -438,13 +432,15 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 match action {
                     ClusterCommand::Use { name } => {
                         let target = client.with_scope(Scope {
-                            organization: selection
-                                .organization
-                                .as_ref()
-                                .map(|choice| selection.selector(choice)),
+                            organization: selection.organization_selector(),
                             cluster: Some(Selector::parse(&name)),
                         });
-                        commands::cluster::use_cluster(&target, &name, json)
+                        commands::cluster::use_cluster(
+                            &target,
+                            selection.organization.as_ref().map(Choice::name),
+                            &name,
+                            json,
+                        )
                     }
                     ClusterCommand::List => commands::cluster::list(
                         &scoped,
@@ -882,7 +878,7 @@ mod tests {
         let selection = select(None, None, None, None, config_with_ids());
         assert_eq!(selection.organization, choice("team", Some("org-id")));
         assert_eq!(selection.cluster, choice("prod", Some("cluster-id")));
-        assert!(!selection.used_saved_ids.get());
+        assert!(selection.saved_scope.borrow().is_none());
         assert_eq!(
             selection.scope(selection.organization.as_ref(), selection.cluster.as_ref()),
             Scope {
@@ -890,7 +886,7 @@ mod tests {
                 cluster: Some(Selector::Id("cluster-id".into())),
             }
         );
-        assert!(selection.used_saved_ids.get());
+        assert!(selection.saved_scope.borrow().is_some());
 
         let selection = select(None, None, None, Some("prod"), config_with_ids());
         assert_eq!(selection.organization, choice("team", Some("org-id")));
@@ -898,6 +894,20 @@ mod tests {
             selection.cluster,
             choice("prod", None),
             "RAWTREE_CLUSTER is resolved by name"
+        );
+    }
+
+    #[test]
+    fn organization_commands_only_check_the_saved_organization_after_a_refusal() {
+        let selection = select(None, None, None, None, config_with_ids());
+        let organization = selection.organization_selector();
+        assert_eq!(organization, Some(Selector::Id("org-id".into())));
+        assert_eq!(
+            selection.saved_scope.take(),
+            Some(Scope {
+                organization,
+                cluster: None
+            })
         );
     }
 
@@ -922,7 +932,7 @@ mod tests {
             selection.scope(selection.organization.as_ref(), selection.cluster.as_ref()),
             Scope::new(Some("team"), Some("prod"))
         );
-        assert!(!selection.used_saved_ids.get());
+        assert!(selection.saved_scope.borrow().is_none());
     }
 
     #[test]

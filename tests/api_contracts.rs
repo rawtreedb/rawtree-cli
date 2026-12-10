@@ -1219,6 +1219,61 @@ fn organization_use_fails_and_keeps_the_config_when_the_lookup_fails() {
 }
 
 #[test]
+fn cluster_use_without_credentials_keeps_only_the_matching_saved_id() {
+    let mut config = config_with_saved_ids();
+    config.as_object_mut().unwrap().remove("token");
+    for (name, expected_id) in [("prod", Some(common::CLUSTER_ID)), ("dev", None)] {
+        let (output, saved, _) = common::run_cli(&[], &["cluster", "use", name], &config);
+        assert!(output.status.success());
+        assert_eq!(saved["cluster"], name);
+        assert_eq!(saved["cluster_id"].as_str(), expected_id);
+    }
+}
+
+#[test]
+fn cluster_use_without_credentials_drops_ids_from_a_different_organization() {
+    let mut config = config_with_saved_ids();
+    config.as_object_mut().unwrap().remove("token");
+    let (output, saved, _) =
+        common::run_cli(&[], &["--org", "other", "cluster", "use", "prod"], &config);
+    assert!(output.status.success());
+    assert_eq!(saved["default_organization"], "other");
+    assert_eq!(saved["cluster"], "prod");
+    assert!(saved.get("default_organization_id").is_none());
+    assert!(saved.get("cluster_id").is_none());
+}
+
+#[test]
+fn cluster_use_saves_the_organization_that_owns_the_cluster() {
+    let mut config = config_with_saved_ids();
+    config["default_organization_id"] = json!("old-org-id");
+    let (output, saved, _) = common::run_cli(
+        &[
+            common::key_organization("other"),
+            common::bound_cluster("prod"),
+        ],
+        &["--org", "other", "cluster", "use", "prod"],
+        &config,
+    );
+    assert!(output.status.success());
+    assert_eq!(saved["default_organization"], "other");
+    assert_eq!(saved["default_organization_id"], common::ORG_ID);
+    assert_eq!(saved["cluster_id"], common::CLUSTER_ID);
+}
+
+#[test]
+fn cluster_use_keeps_the_config_when_the_lookup_fails() {
+    let config = config_with_saved_ids();
+    let (output, saved, _) = common::run_cli(
+        &[common::bound_cluster("different")],
+        &["cluster", "use", "prod"],
+        &config,
+    );
+    assert!(!output.status.success());
+    assert_eq!(saved, config);
+}
+
+#[test]
 fn cluster_list_uses_the_saved_organization_id_without_a_name_lookup() {
     let (output, _, _) = common::run_cli(
         &[(
