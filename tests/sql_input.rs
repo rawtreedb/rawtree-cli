@@ -85,3 +85,60 @@ fn both_commands_reject_multiple_sql_sources() {
         }
     }
 }
+
+#[test]
+fn query_sends_each_param_as_a_text_parameter() {
+    let sql = "SELECT {n:UInt32}, {from:DateTime}, {tag:String}";
+    let args = [
+        "query",
+        sql,
+        "--param",
+        "n=10",
+        "--param",
+        "from=2026-01-01 00:00:00",
+        "--param",
+        "tag=a=b",
+    ];
+    let (output, _, bodies) = common::run_cli(&[response("query")], &args, &config());
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        bodies,
+        vec![json!({
+            "sql": sql,
+            "parameters": {"n": "10", "from": "2026-01-01 00:00:00", "tag": "a=b"},
+        })]
+    );
+}
+
+#[test]
+fn query_rejects_malformed_and_repeated_params_without_a_request() {
+    for param in ["n", "=1", "n=1"] {
+        let args = [
+            "query",
+            "SELECT {n:UInt32}",
+            "--param",
+            "n=2",
+            "--param",
+            param,
+        ];
+        let (output, _, bodies) = common::run_cli(&[], &args, &config());
+        assert_eq!(output.status.code(), Some(2), "{param}: {output:?}");
+        assert!(bodies.is_empty(), "{param}");
+    }
+}
+
+#[test]
+fn query_rejects_repeated_params_before_resolving_organization_or_database() {
+    let args = [
+        "query",
+        "SELECT {n:UInt32}",
+        "--param",
+        "n=1",
+        "--param",
+        "n=2",
+    ];
+    let (output, _, bodies) = common::run_cli(&[], &args, &json!({"token": "rt_fixture"}));
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("--param n is given more than once"));
+    assert!(bodies.is_empty());
+}

@@ -1,13 +1,68 @@
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::io::IsTerminal;
+use std::str::FromStr;
 
 use anyhow::Result;
 use console::style;
+use serde::Serialize;
 use serde_json::json;
 use serde_json::{Map, Value};
 
 use crate::client::ApiClient;
-use crate::org;
+use crate::{org, output};
+
+/// A `--param name=value` binding for the SQL's `{name:Type}` placeholder.
+/// The server parses the value as the placeholder's type.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct QueryParameter {
+    name: String,
+    value: String,
+}
+
+impl FromStr for QueryParameter {
+    type Err = String;
+
+    fn from_str(binding: &str) -> Result<Self, Self::Err> {
+        match binding.split_once('=') {
+            Some((name, value)) if !name.is_empty() => Ok(Self {
+                name: name.to_owned(),
+                value: value.to_owned(),
+            }),
+            _ => Err("expected NAME=VALUE, such as n=10 or from='2026-01-01 00:00:00'".to_owned()),
+        }
+    }
+}
+
+/// Placeholder values with unique names, sent as the `parameters` object of
+/// `POST /v1/query`.
+#[derive(Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(transparent)]
+pub struct QueryParameters(BTreeMap<String, String>);
+
+impl QueryParameters {
+    /// Rejects a repeated name rather than letting the last value win, so a
+    /// typo cannot change which value the query uses.
+    pub fn from_bindings(bindings: Vec<QueryParameter>) -> Result<Self> {
+        let mut values = BTreeMap::new();
+        for QueryParameter { name, value } in bindings {
+            if values.contains_key(&name) {
+                return Err(output::coded_error(
+                    "validation_error",
+                    format!("--param {name} is given more than once. Pass each parameter once."),
+                    2,
+                ));
+            }
+            values.insert(name, value);
+        }
+        Ok(Self(values))
+    }
+}
+
+/// SQL to run and the values for its placeholders.
+pub struct Statement<'a> {
+    pub sql: &'a str,
+    pub parameters: &'a QueryParameters,
+}
 
 #[derive(Default)]
 struct QuerySummary {
@@ -23,16 +78,20 @@ pub fn query(
     database: &str,
     organization: Option<&str>,
     cluster: Option<&str>,
-    sql: &str,
+    statement: Statement<'_>,
     limit: Option<u64>,
     json_mode: bool,
 ) -> Result<()> {
+    let Statement { sql, parameters } = statement;
     let sql = match limit {
         Some(n) => format!("{} LIMIT {}", sql.trim().trim_end_matches(';'), n),
         None => sql.to_string(),
     };
 
-    let body = json!({ "sql": sql });
+    let mut body = json!({ "sql": sql });
+    if !parameters.0.is_empty() {
+        body["parameters"] = json!(parameters);
+    }
 
     let path = org::database_scoped_path(database, "/query", organization, cluster);
     let raw = client.post_raw(&path, &body)?;

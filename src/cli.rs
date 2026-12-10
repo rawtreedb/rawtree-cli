@@ -229,6 +229,9 @@ pub enum Command {
         /// SQL to execute. Use "-" to read from stdin.
         #[arg(long, short = 'q', visible_alias = "query")]
         sql: Option<String>,
+        /// Bind the SQL's {NAME:Type} placeholder to VALUE. Repeat for each placeholder.
+        #[arg(long = "param", value_name = "NAME=VALUE")]
+        params: Vec<crate::commands::query::QueryParameter>,
         /// Append LIMIT N to the query
         #[arg(long)]
         limit: Option<u64>,
