@@ -1203,7 +1203,7 @@ fn organization_use_saves_the_id_and_drops_the_previous_clusters_id() {
 }
 
 #[test]
-fn organization_use_without_a_resolvable_id_saves_only_the_name() {
+fn organization_use_fails_and_keeps_the_config_when_the_lookup_fails() {
     let (output, saved, _) = common::run_cli(
         &[(
             "GET /v1/organizations".to_string(),
@@ -1213,9 +1213,9 @@ fn organization_use_without_a_resolvable_id_saves_only_the_name() {
         &["--json", "organization", "use", "team"],
         &json!({"token": "rt_fixture", "default_organization": "old", "default_organization_id": "old-id"}),
     );
-    assert!(output.status.success());
-    assert_eq!(saved["default_organization"], "team");
-    assert!(saved.get("default_organization_id").is_none());
+    assert!(!output.status.success());
+    assert_eq!(saved["default_organization"], "old");
+    assert_eq!(saved["default_organization_id"], "old-id");
 }
 
 #[test]

@@ -355,13 +355,9 @@ pub fn sizes(client: &ApiClient, json_mode: bool) -> Result<()> {
 
 /// `scoped` carries the organization to look `name` up in.
 pub fn use_cluster(scoped: &ApiClient, name: &str, json_mode: bool) -> Result<()> {
-    let resolved = scoped
-        .resolve_scope_ids()
-        .ok()
-        .and_then(|(_, cluster_id)| cluster_id);
+    let (_, cluster_id) = scoped.resolve_scope_ids()?;
     let _config_lock = config::lock()?;
     let mut cfg = config::load()?;
-    let cluster_id = resolved.or_else(|| cfg.saved_cluster_id(name));
     cfg.set_default_cluster(Some(name.to_string()), cluster_id);
     config::save(&cfg)?;
 

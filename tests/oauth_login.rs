@@ -375,16 +375,34 @@ fn regional_api_can_discover_a_canonical_authorization_server() {
 
 #[test]
 fn local_commands_do_not_refresh_expired_oauth() {
-    for args in [
-        vec!["status"],
-        vec!["database", "use", "analytics"],
-        vec!["cluster", "use", "production"],
-        vec!["organization", "use", "team"],
-    ] {
+    for args in [vec!["status"], vec!["database", "use", "analytics"]] {
         let (output, saved, _) = common::run_cli(&[], &args, &saved_oauth(0));
         assert!(output.status.success());
         assert_eq!(saved["oauth"]["refresh_token"], "old-refresh");
     }
+}
+
+#[test]
+fn organization_use_refreshes_expired_access_before_its_lookup() {
+    let (output, saved, _) = common::run_cli(
+        &[
+            (
+                "POST /oauth/token".into(),
+                "200 OK",
+                json!({"access_token":"new-access", "refresh_token":"new-refresh", "expires_in":900, "token_type":"Bearer"}),
+            ),
+            common::key_organization("team"),
+        ],
+        &["organization", "use", "team"],
+        &saved_oauth(0),
+    );
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(saved["oauth"]["refresh_token"], "new-refresh");
+    assert_eq!(saved["default_organization_id"], common::ORG_ID);
 }
 
 #[test]
