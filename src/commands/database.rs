@@ -36,9 +36,13 @@ fn apply_database_create_config(
     ids: (Option<String>, Option<String>),
 ) {
     cfg.default_database = Some(resp.database.name.clone());
-    cfg.set_default_organization(organization.map(str::to_string), ids.0);
+    let organization_id = ids
+        .0
+        .or_else(|| organization.and_then(|name| cfg.saved_organization_id(name)));
+    cfg.set_default_organization(organization.map(str::to_string), organization_id);
     if let Some(cluster) = cluster {
-        cfg.set_default_cluster(Some(cluster.to_string()), ids.1);
+        let cluster_id = ids.1.or_else(|| cfg.saved_cluster_id(cluster));
+        cfg.set_default_cluster(Some(cluster.to_string()), cluster_id);
     }
 }
 
@@ -156,5 +160,26 @@ mod tests {
         assert_eq!(cfg.default_organization_id.as_deref(), Some("org-id"));
         assert_eq!(cfg.default_cluster_id.as_deref(), Some("cluster-id"));
         assert_eq!(cfg.default_database.as_deref(), Some("analytics"));
+    }
+
+    #[test]
+    fn apply_database_create_config_keeps_saved_ids_when_they_cannot_be_resolved() {
+        let mut cfg = Config {
+            default_organization: Some("team".to_string()),
+            default_organization_id: Some("org-id".to_string()),
+            default_cluster: Some("prod".to_string()),
+            default_cluster_id: Some("cluster-id".to_string()),
+            ..Config::default()
+        };
+        let resp = CreateDatabaseResponse {
+            database: DatabaseRef {
+                name: "analytics".to_string(),
+            },
+        };
+
+        apply_database_create_config(&mut cfg, &resp, Some("team"), Some("prod"), (None, None));
+
+        assert_eq!(cfg.default_organization_id.as_deref(), Some("org-id"));
+        assert_eq!(cfg.default_cluster_id.as_deref(), Some("cluster-id"));
     }
 }

@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 
 use super::table_output::new_cli_table;
 use crate::cli::ClusterSizeArg;
-use crate::client::{ApiClient, Scope, UnavailableRegion};
+use crate::client::{ApiClient, UnavailableRegion};
 use crate::cluster_identity::ClusterIdentityArgs;
 use crate::config::{self, Config};
 use crate::output;
@@ -353,19 +353,15 @@ pub fn sizes(client: &ApiClient, json_mode: bool) -> Result<()> {
     Ok(())
 }
 
-pub fn use_cluster(
-    client: &ApiClient,
-    name: &str,
-    organization: Option<&str>,
-    json_mode: bool,
-) -> Result<()> {
-    let cluster_id = client
-        .with_scope(Scope::new(organization, Some(name)))
+/// `scoped` carries the organization to look `name` up in.
+pub fn use_cluster(scoped: &ApiClient, name: &str, json_mode: bool) -> Result<()> {
+    let resolved = scoped
         .resolve_scope_ids()
         .ok()
         .and_then(|(_, cluster_id)| cluster_id);
     let _config_lock = config::lock()?;
     let mut cfg = config::load()?;
+    let cluster_id = resolved.or_else(|| cfg.saved_cluster_id(name));
     cfg.set_default_cluster(Some(name.to_string()), cluster_id);
     config::save(&cfg)?;
 

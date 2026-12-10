@@ -89,9 +89,10 @@ pub fn create(client: &ApiClient, name: &str, json_mode: bool) -> Result<()> {
 }
 
 pub fn use_organization(client: &ApiClient, name: &str, json_mode: bool) -> Result<()> {
-    let id = client.organization_id(&Selector::parse(name)).ok();
+    let resolved = client.organization_id(&Selector::parse(name)).ok();
     let _config_lock = config::lock()?;
     let mut cfg = config::load()?;
+    let id = resolved.or_else(|| cfg.saved_organization_id(name));
     if cfg.default_organization_id != id {
         cfg.default_cluster_id = None;
     }

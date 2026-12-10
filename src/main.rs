@@ -436,12 +436,16 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 };
                 let scoped = client.with_scope(selection.scope(organization.as_ref(), None));
                 match action {
-                    ClusterCommand::Use { name } => commands::cluster::use_cluster(
-                        &client,
-                        &name,
-                        selection.organization.as_ref().map(Choice::name),
-                        json,
-                    ),
+                    ClusterCommand::Use { name } => {
+                        let target = client.with_scope(Scope {
+                            organization: selection
+                                .organization
+                                .as_ref()
+                                .map(|choice| selection.selector(choice)),
+                            cluster: Some(Selector::parse(&name)),
+                        });
+                        commands::cluster::use_cluster(&target, &name, json)
+                    }
                     ClusterCommand::List => commands::cluster::list(
                         &scoped,
                         organization.as_ref().map(Choice::name),

@@ -38,6 +38,21 @@ impl Config {
         self.default_organization_id = id;
     }
 
+    /// The saved ID for `name`, for when a fresh lookup could not confirm it.
+    pub fn saved_organization_id(&self, name: &str) -> Option<String> {
+        self.default_organization
+            .as_deref()
+            .filter(|saved| *saved == name)
+            .and(self.default_organization_id.clone())
+    }
+
+    pub fn saved_cluster_id(&self, name: &str) -> Option<String> {
+        self.default_cluster
+            .as_deref()
+            .filter(|saved| *saved == name)
+            .and(self.default_cluster_id.clone())
+    }
+
     pub fn set_default_cluster(&mut self, name: Option<String>, id: Option<String>) {
         self.default_cluster = name;
         self.default_cluster_id = id;
@@ -135,6 +150,21 @@ mod tests {
 }"#;
         let cfg: Config = serde_json::from_str(new_cfg).expect("new config should parse");
         assert_eq!(cfg.default_organization.as_deref(), Some("team_alpha"));
+    }
+
+    #[test]
+    fn saved_ids_are_only_reused_for_the_same_name() {
+        let cfg = Config {
+            default_organization: Some("team".into()),
+            default_organization_id: Some("org-id".into()),
+            default_cluster: Some("prod".into()),
+            default_cluster_id: Some("cluster-id".into()),
+            ..Config::default()
+        };
+        assert_eq!(cfg.saved_organization_id("team").as_deref(), Some("org-id"));
+        assert_eq!(cfg.saved_organization_id("other"), None);
+        assert_eq!(cfg.saved_cluster_id("prod").as_deref(), Some("cluster-id"));
+        assert_eq!(cfg.saved_cluster_id("other"), None);
     }
 
     #[test]
