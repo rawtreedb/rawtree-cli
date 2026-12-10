@@ -77,20 +77,15 @@ pub fn submit(client: &ApiClient, args: FeedbackArgs, json_mode: bool) -> Result
         "feedback body exceeds 32 KiB"
     );
     let scoped;
-    let (client, path) = match (&args.organization_id, &args.cluster_id) {
+    let client = match (&args.organization_id, &args.cluster_id) {
         (Some(org), Some(cluster)) => {
             scoped = client.with_scope(Scope::new(Some(org), Some(cluster)));
-            let path = format!(
-                "/v1/feedback?organization_id={}&cluster_id={}",
-                urlencoding::encode(org),
-                urlencoding::encode(cluster)
-            );
-            (&scoped, path)
+            &scoped
         }
-        _ => (client, "/v1/feedback".to_owned()),
+        _ => client,
     };
     let receipt: Receipt = client
-        .post(&path, &body)
+        .post("/v1/feedback", &body)
         .context("failed to submit feedback")?;
     output::print_result(&receipt, json_mode, |receipt| {
         println!("Feedback submitted: {}", receipt.id);

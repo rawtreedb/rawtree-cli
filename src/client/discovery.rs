@@ -63,7 +63,8 @@ fn load_catalogs(requests: Vec<RequestBuilder>, deadline: Instant) -> Result<Vec
                                         Err(error)
                                             if status == StatusCode::UNAUTHORIZED
                                                 || (status == StatusCode::FORBIDDEN
-                                                    && ServerError::of(&error).is_some_and(|e| e.structured)) =>
+                                                    && ServerError::of(&error)
+                                                        .is_some_and(|e| e.structured)) =>
                                         {
                                             return Err(error);
                                         }
