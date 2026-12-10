@@ -129,30 +129,27 @@ impl Selection {
         env_org: Option<String>,
         cli_cluster: Option<String>,
         env_cluster: Option<String>,
-        cfg: config::Config,
+        cfg: &config::Config,
     ) -> Self {
         let explicit_org = cli_org.or(env_org);
         // A saved cluster ID belongs to the saved organization.
-        let cluster_id = cfg.default_cluster_id.filter(|_| explicit_org.is_none());
+        let cluster_id = cfg
+            .default_cluster_id
+            .clone()
+            .filter(|_| explicit_org.is_none());
         Self {
             organization: choose(
                 explicit_org,
-                cfg.default_organization,
-                cfg.default_organization_id,
+                cfg.default_organization.clone(),
+                cfg.default_organization_id.clone(),
             ),
-            cluster: choose(cli_cluster.or(env_cluster), cfg.default_cluster, cluster_id),
+            cluster: choose(
+                cli_cluster.or(env_cluster),
+                cfg.default_cluster.clone(),
+                cluster_id,
+            ),
             saved_scope: RefCell::default(),
         }
-    }
-
-    fn load(cli_org: Option<String>, cli_cluster: Option<String>) -> Self {
-        Self::from_sources(
-            cli_org,
-            std::env::var("RAWTREE_ORG").ok(),
-            cli_cluster,
-            std::env::var("RAWTREE_CLUSTER").ok(),
-            config::load().unwrap_or_default(),
-        )
     }
 
     /// The chosen organization, or else the first one the credential can see.
@@ -312,7 +309,14 @@ fn run(cli: Cli) -> Result<ExitCode> {
     } else {
         ApiClient::from_saved_config(url.clone())
     };
-    let selection = Selection::load(cli_org.clone(), cli_cluster.clone());
+    let initial_config = config::load().unwrap_or_default();
+    let selection = Selection::from_sources(
+        cli_org.clone(),
+        std::env::var("RAWTREE_ORG").ok(),
+        cli_cluster.clone(),
+        std::env::var("RAWTREE_CLUSTER").ok(),
+        &initial_config,
+    );
     let login_cluster = resolve_login_cluster(cli_cluster);
 
     let result = (|| -> Result<ExitCode> {
@@ -362,6 +366,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
                     let organization = selection.effective_organization(&client);
                     let cluster = selection.cluster.as_ref();
                     commands::database::create(
+                        &initial_config,
                         &client.with_scope(selection.scope(organization.as_ref(), cluster)),
                         &name,
                         organization.as_ref().map(Choice::name),
@@ -436,6 +441,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
                             cluster: Some(Selector::parse(&name)),
                         });
                         commands::cluster::use_cluster(
+                            &initial_config,
                             &target,
                             selection.organization.as_ref().map(Choice::name),
                             &name,
@@ -848,7 +854,7 @@ mod tests {
             env_org.map(str::to_owned),
             cli_cluster.map(str::to_owned),
             env_cluster.map(str::to_owned),
-            cfg,
+            &cfg,
         )
     }
 

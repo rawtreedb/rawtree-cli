@@ -58,6 +58,7 @@ pub fn list(client: &ApiClient, json_mode: bool) -> Result<()> {
 }
 
 pub fn create(
+    initial_config: &config::Config,
     client: &ApiClient,
     name: &str,
     organization: Option<&str>,
@@ -76,8 +77,12 @@ pub fn create(
     let ids = client.resolve_scope_ids().unwrap_or_default();
     let _config_lock = config::lock()?;
     let mut cfg = config::load()?;
-    apply_database_create_config(&mut cfg, &resp, organization, cluster, ids);
-    config::save(&cfg)?;
+    if cfg.same_default_scope(initial_config)
+        && cfg.default_database == initial_config.default_database
+    {
+        apply_database_create_config(&mut cfg, &resp, organization, cluster, ids);
+        config::save(&cfg)?;
+    }
     output::print_result(&resp, json_mode, |resp| {
         println!("Database '{}' created.", resp.database.name);
         if storage_configured {

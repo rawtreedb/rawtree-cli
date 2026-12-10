@@ -362,42 +362,69 @@ fn api_key_validation_does_not_hold_the_config_lock() {
 }
 
 #[test]
-fn database_create_with_saved_oauth_finishes_saving_the_default() {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    listener.set_nonblocking(true).unwrap();
-    let url = format!("http://{}", listener.local_addr().unwrap());
-    let home = tempfile::tempdir().unwrap();
-    let path = home.path().join(".config/rtree/config.json");
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    let org_id = "00000000-0000-4000-8000-000000000001";
-    let config = json!({
-        "default_organization": "team", "default_organization_id":org_id,
-        "token":"access", "oauth":{
-            "api_url":url, "resource":url, "client_id":"installation", "refresh_token":"refresh",
-            "token_endpoint":format!("{url}/oauth/token"), "revocation_endpoint":format!("{url}/oauth/revoke"),
-            "expires_at":i64::MAX
-        }
-    });
-    std::fs::write(&path, config.to_string()).unwrap();
-    let mut child = command(home.path(), &url, &["database", "create", "analytics"])
-        .spawn()
-        .unwrap();
-    let (socket, first, _) = request(&listener);
-    assert!(first.starts_with("POST /v1/databases "));
-    reply(socket, json!({"database":{"name":"analytics"}}));
+fn database_create_with_saved_oauth_respects_concurrent_default_changes() {
+    for concurrent_command in [
+        None,
+        Some(["database", "use", "other"]),
+        Some([
+            "organization",
+            "use",
+            "00000000-0000-4000-8000-000000000002",
+        ]),
+        Some(["cluster", "use", "00000000-0000-4000-8000-000000000003"]),
+    ] {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let home = tempfile::tempdir().unwrap();
+        let path = home.path().join(".config/rtree/config.json");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let org_id = "00000000-0000-4000-8000-000000000001";
+        let config = json!({
+            "default_organization": "team", "default_organization_id":org_id,
+            "token":"access", "oauth":{
+                "api_url":url, "resource":url, "client_id":"installation", "refresh_token":"refresh",
+                "token_endpoint":format!("{url}/oauth/token"), "revocation_endpoint":format!("{url}/oauth/revoke"),
+                "expires_at":i64::MAX
+            }
+        });
+        std::fs::write(&path, config.to_string()).unwrap();
+        let mut child = command(home.path(), &url, &["database", "create", "analytics"])
+            .spawn()
+            .unwrap();
+        let (socket, first, _) = request(&listener);
+        assert!(first.starts_with("POST /v1/databases "));
+        let concurrent_defaults: Option<Value> = concurrent_command.map(|args| {
+            let output = command(home.path(), &url, &args)
+                .args(["--api-key", "rt_test"])
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap()
+        });
+        reply(socket, json!({"database":{"name":"analytics"}}));
 
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while child.try_wait().unwrap().is_none() {
-        if Instant::now() >= deadline {
-            child.kill().unwrap();
-            child.wait().unwrap();
-            panic!("database create blocked after receiving the API response");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while child.try_wait().unwrap().is_none() {
+            if Instant::now() >= deadline {
+                child.kill().unwrap();
+                child.wait().unwrap();
+                panic!("database create blocked after receiving the API response");
+            }
+            std::thread::sleep(Duration::from_millis(10));
         }
-        std::thread::sleep(Duration::from_millis(10));
+        assert!(child.wait().unwrap().success());
+        let saved: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        if let Some(concurrent_defaults) = concurrent_defaults {
+            assert_eq!(saved, concurrent_defaults);
+        } else {
+            assert_eq!(saved["database"], "analytics");
+            assert_eq!(saved["default_organization_id"], org_id);
+            assert_eq!(saved["oauth"], config["oauth"]);
+        }
     }
-    assert!(child.wait().unwrap().success());
-    let saved: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
-    assert_eq!(saved["database"], "analytics");
-    assert_eq!(saved["default_organization_id"], org_id);
-    assert_eq!(saved["oauth"], config["oauth"]);
 }

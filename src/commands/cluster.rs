@@ -359,6 +359,7 @@ pub fn sizes(client: &ApiClient, json_mode: bool) -> Result<()> {
 
 /// `scoped` carries the organization to look `name` up in.
 pub fn use_cluster(
+    initial_config: &Config,
     scoped: &ApiClient,
     organization: Option<&str>,
     name: &str,
@@ -367,6 +368,10 @@ pub fn use_cluster(
     let ids = scoped.resolve_scope_ids()?;
     let _config_lock = config::lock()?;
     let mut cfg = config::load()?;
+    anyhow::ensure!(
+        cfg.same_default_scope(initial_config),
+        "The default organization or cluster changed during selection. Run the command again."
+    );
     cfg.select_scope(organization, Some(name), ids);
     config::save(&cfg)?;
 

@@ -38,6 +38,13 @@ impl Config {
         self.default_organization_id = id;
     }
 
+    pub fn same_default_scope(&self, other: &Self) -> bool {
+        self.default_organization == other.default_organization
+            && self.default_organization_id == other.default_organization_id
+            && self.default_cluster == other.default_cluster
+            && self.default_cluster_id == other.default_cluster_id
+    }
+
     /// Store the chosen cluster together with its owner. Without a fresh ID,
     /// reuse a saved one only while its name and parent still match.
     pub fn select_scope(
