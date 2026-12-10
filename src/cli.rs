@@ -407,7 +407,7 @@ pub enum ClusterCommand {
         #[command(flatten)]
         identity: ClusterIdentityArgs,
     },
-    /// Set the default cluster
+    /// Set the default cluster and save its selected organization
     Use {
         /// Cluster name
         name: String,

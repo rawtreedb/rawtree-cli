@@ -48,14 +48,11 @@ fn submits_both_authors_and_all_categories_without_discovery_or_defaults() {
 fn optional_scope_and_extra_are_preserved_and_human_output_acknowledges_receipt() {
     let org = "47ce36ed-fada-442a-b69d-0ecc9bbc5af4";
     let cluster = "98e74d8b-d7f3-4ae2-a6ad-b21f10640ad7";
-    for (fields, query) in [
-        (vec![], String::new()),
-        (vec!["--organization-id", org], String::new()),
-        (vec!["--cluster-id", cluster], String::new()),
-        (
-            vec!["--organization-id", org, "--cluster-id", cluster],
-            format!("?organization_id={org}&cluster_id={cluster}"),
-        ),
+    for fields in [
+        vec![],
+        vec!["--organization-id", org],
+        vec!["--cluster-id", cluster],
+        vec!["--organization-id", org, "--cluster-id", cluster],
     ] {
         let mut args = vec![
             "feedback",
@@ -68,11 +65,7 @@ fn optional_scope_and_extra_are_preserved_and_human_output_acknowledges_receipt(
         ];
         args.extend_from_slice(&fields);
         let (output, _, bodies) = common::run_cli(
-            &[(
-                format!("POST /v1/feedback{query}"),
-                "201 Created",
-                receipt(),
-            )],
+            &[("POST /v1/feedback".to_string(), "201 Created", receipt())],
             &args,
             &json!({"token":"rt_fixture"}),
         );
