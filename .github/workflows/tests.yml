@@ -34,7 +34,9 @@ jobs:
   platform-integration:
     name: CLI against Platform Docker Compose
     if: github.repository == 'rawtreedb/rawtree-cli' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
-    runs-on: [arc-runner-set-platform-arm64]
+    # GitHub-hosted ARM64: the self-hosted label was retired with the legacy CI
+    # cluster, and the new self-hosted runner groups admit only private repositories.
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 90
     permissions:
       contents: read
