@@ -70,7 +70,8 @@ fn run(args: &[&str], failure: Failure, all_fail: bool) -> (Output, Vec<String>,
                     if !all_fail && headers["x-rawtree-deployment-id"] == "11111111" {
                         reply(&mut socket, 200, json!({"clusters":[{
                             "id":"healthy-id", "name":"production", "region_id":"healthy", "created_at":"2026-10-28T00:00:00Z", "shared":false,
-                            "status":{"phase":"running", "ready":true}, "idle_timeout_minutes":30, "can_pause":true, "can_resume":false
+                            "status":{"phase":"degraded", "ready":true, "label":"Degraded", "severity":"warning", "message":"Ingestion is temporarily unavailable."},
+                            "idle_timeout_minutes":30, "can_pause":false, "can_resume":false, "can_delete":true
                         }]}));
                     } else {
                         match failure {
@@ -195,6 +196,40 @@ fn cluster_list_exposes_partial_catalog_in_json_and_warns_in_text() {
                 .contains("Oregon, Oregon duplicate, Ireland"));
         }
     }
+}
+
+#[test]
+fn cluster_commands_show_platform_status_and_preserve_readiness() {
+    for args in [
+        vec!["cluster", "list"],
+        vec!["cluster", "status", "production"],
+    ] {
+        let (output, _, _) = run(&args, Failure::Http(503), false);
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let text = String::from_utf8(output.stdout).unwrap();
+        assert!(text.contains("Degraded"), "{text}");
+        assert!(
+            text.contains("Ingestion is temporarily unavailable."),
+            "{text}"
+        );
+    }
+
+    let (output, _, _) = run(
+        &["--json", "cluster", "status", "production"],
+        Failure::Http(503),
+        false,
+    );
+    assert!(output.status.success());
+    let cluster: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(cluster["status"]["ready"], true);
+    assert_eq!(cluster["status"]["label"], "Degraded");
+    assert_eq!(cluster["status"]["severity"], "warning");
+    assert_eq!(cluster["can_pause"], false);
+    assert_eq!(cluster["can_delete"], true);
 }
 
 #[test]

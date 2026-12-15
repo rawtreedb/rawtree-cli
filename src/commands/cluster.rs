@@ -45,6 +45,8 @@ struct ClusterItem {
     resources: Option<ClusterResources>,
     can_pause: bool,
     can_resume: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    can_delete: Option<bool>,
     #[serde(default)]
     s3_storage: Option<S3StorageMetadata>,
     #[serde(default)]
@@ -62,7 +64,13 @@ struct S3StorageAccess {
 struct ClusterStatus {
     phase: String,
     ready: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    label: Option<String>,
     message: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    severity: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    setup_step: Option<String>,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -158,8 +166,11 @@ pub fn create(
         println!(
             "Cluster '{}' creation accepted (status: {}).",
             created.name,
-            format_phase(&created.status.phase),
+            created.status.display_label(),
         );
+        if let Some(message) = created.status.description() {
+            println!("{message}");
+        }
         println!(
             "External ID: {}",
             created
@@ -280,7 +291,7 @@ pub fn list(client: &ApiClient, organization: Option<&str>, json_mode: bool) -> 
                 .unwrap_or_else(|| "—".to_string());
             table.add_row(vec![
                 Cell::new(&cluster.name),
-                Cell::new(format_phase(&cluster.status.phase)),
+                Cell::new(cluster.status.summary()),
                 Cell::new(replicas).set_alignment(CellAlignment::Right),
                 Cell::new(format_size_per_replica(cluster.resources.as_ref())),
                 Cell::new(format_idle_timeout(cluster.idle_timeout_minutes)),
@@ -388,7 +399,7 @@ pub fn status(client: &ApiClient, name_or_id: &str, json_mode: bool) -> Result<(
     output::print_result(cluster, json_mode, |cluster| {
         println!("Cluster: {}", cluster.name);
         println!("ID: {}", cluster.id);
-        println!("Status: {}", format_phase(&cluster.status.phase));
+        println!("Status: {}", cluster.status.display_label());
         println!("Ready: {}", if cluster.status.ready { "yes" } else { "no" });
         println!(
             "Idle timeout: {}",
@@ -414,7 +425,7 @@ pub fn status(client: &ApiClient, name_or_id: &str, json_mode: bool) -> Result<(
                 .map(|access| access.resource_tag.as_str())
                 .unwrap_or("not configured")
         );
-        if let Some(message) = cluster.status.message.as_deref() {
+        if let Some(message) = cluster.status.description() {
             println!("Message: {message}");
         }
     });
@@ -597,8 +608,11 @@ fn request_lifecycle(
             "{} request accepted for cluster '{}' (status: {}).",
             action.label(),
             updated.name,
-            format_phase(&updated.status.phase),
+            updated.status.display_label(),
         );
+        if let Some(message) = updated.status.description() {
+            println!("{message}");
+        }
         println!(
             "Run `rtree cluster status {}` to check progress.",
             updated.name
@@ -616,8 +630,29 @@ fn cluster_path(cluster_id: &str, action: Option<&str>) -> String {
     path
 }
 
-fn format_phase(phase: &str) -> String {
-    phase.replace('_', " ")
+impl ClusterStatus {
+    fn display_label(&self) -> &str {
+        self.label
+            .as_deref()
+            .map(str::trim)
+            .filter(|label| !label.is_empty())
+            .unwrap_or("Unknown")
+    }
+
+    fn description(&self) -> Option<&str> {
+        // Older servers used message for operational diagnostics.
+        self.severity.as_ref()?;
+        self.message
+            .as_deref()
+            .filter(|message| !message.trim().is_empty())
+    }
+
+    fn summary(&self) -> String {
+        match self.description() {
+            Some(message) => format!("{}\n{message}", self.display_label()),
+            None => self.display_label().to_owned(),
+        }
+    }
 }
 
 fn format_idle_timeout(minutes: u64) -> String {
@@ -671,7 +706,7 @@ mod tests {
 
     use super::{
         clear_default_cluster_if_deleted, cluster_path, cluster_size_json, create_request_body,
-        delete_output, empty_list_message, format_created_at, format_idle_timeout, format_phase,
+        delete_output, empty_list_message, format_created_at, format_idle_timeout,
         format_size_per_replica, rename_default_cluster, resolve_cluster, resolve_cluster_size,
         ClusterItem, ClusterResources, ClusterSizeItem, ClusterStatus, ListClustersResponse,
     };
@@ -780,12 +815,16 @@ mod tests {
             created_at: "2026-07-14 20:38:33.004347+00".to_string(),
             status: ClusterStatus {
                 phase: "ready".to_string(),
+                label: Some("Ready".to_string()),
+                severity: Some("success".to_string()),
+                setup_step: None,
                 ready: true,
                 message: None,
             },
             resources: None,
             can_pause: true,
             can_resume: false,
+            can_delete: Some(true),
             s3_storage: None,
             s3_storage_access: None,
             idle_timeout_minutes: 15,
@@ -1027,8 +1066,28 @@ mod tests {
     }
 
     #[test]
-    fn lifecycle_phase_is_human_readable() {
-        assert_eq!(format_phase("rolling_rawtree"), "rolling rawtree");
+    fn status_uses_platform_copy_and_preserves_the_public_fields_in_json() {
+        let value = json!({
+            "phase":"future_phase", "ready":false, "label":"Starting",
+            "message":"1 of 3 replicas ready.", "severity":"info", "setup_step":"starting"
+        });
+        let status: ClusterStatus = serde_json::from_value(value.clone()).unwrap();
+        assert_eq!(status.display_label(), "Starting");
+        assert_eq!(status.summary(), "Starting\n1 of 3 replicas ready.");
+        assert_eq!(serde_json::to_value(status).unwrap(), value);
+    }
+
+    #[test]
+    fn legacy_status_does_not_infer_a_label_or_print_internal_details() {
+        let status: ClusterStatus = serde_json::from_value(json!({
+            "phase":"ready_with_failures", "label":"Ready", "ready":true, "message":"Failing conditions"
+        })).unwrap();
+        assert_eq!(status.summary(), "Ready");
+        let status: ClusterStatus = serde_json::from_value(json!({
+            "phase":"legacy_phase", "ready":false
+        }))
+        .unwrap();
+        assert_eq!(status.summary(), "Unknown");
     }
 }
 
