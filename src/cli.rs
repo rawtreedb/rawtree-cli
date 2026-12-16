@@ -270,7 +270,10 @@ pub enum Command {
         database: Option<String>,
     },
     /// Update rtree to the latest release
-    Update,
+    Update {
+        #[arg(long, hide = true)]
+        refresh_cache: bool,
+    },
     /// Generate shell completions
     Completions {
         /// Shell to generate completions for
