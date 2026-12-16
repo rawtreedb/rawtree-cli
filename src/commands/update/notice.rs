@@ -34,7 +34,7 @@ impl Cache {
         if !version.pre.is_empty() || !version.build.is_empty() || version <= current {
             return None;
         }
-        // Snooze before prompting, including on EOF or installer failure.
+        // The caller persists the cooldown only if we actually prompt.
         self.checked_at = now;
         self.latest_version = None;
         Some(version)
@@ -55,7 +55,8 @@ fn disabled() -> bool {
 }
 
 pub fn offer_update() {
-    if disabled()
+    if !cfg!(unix)
+        || disabled()
         || !io::stdin().is_terminal()
         || !io::stdout().is_terminal()
         || !io::stderr().is_terminal()
@@ -108,19 +109,64 @@ fn check(background: bool) -> Result<()> {
             .stderr(Stdio::null())
             .spawn()?;
     } else if let Some(version) = cache.take_offer(now) {
-        cache.save(&path)?;
+        io::stdout().flush()?;
+        if !terminal_idle(&io::stdin())? {
+            return Ok(());
+        }
+        // Keep the nonblocking lock through confirmation. A skipped prompt must
+        // leave both shell input and the cached offer untouched.
+        let accepted = confirm(&mut io::stdin().lock(), &mut io::stderr().lock(), &version)?;
+        // A failed cooldown write must not discard an explicit answer.
+        let _ = cache.save(&path);
         drop(lock);
-        prompt(updater, version)?;
+        if accepted {
+            install(updater, version)?;
+        } else {
+            writeln!(io::stderr(), "Skipped. Run `rtree update` anytime.")?;
+        }
     }
     Ok(())
 }
 
-fn prompt(mut updater: AxoUpdater, version: Version) -> Result<()> {
-    if !confirm(&mut io::stdin().lock(), &mut io::stderr().lock(), &version)? {
-        writeln!(io::stderr(), "Skipped. Run `rtree update` anytime.")?;
-        return Ok(());
+#[cfg(unix)]
+fn terminal_idle(input: &impl std::os::fd::AsFd) -> Result<bool> {
+    use nix::poll::{poll, PollFd, PollFlags, PollTimeout};
+    use nix::sys::termios::{
+        tcgetattr, tcsetattr, LocalFlags,
+        SetArg::TCSANOW,
+        SpecialCharacterIndices::{VMIN, VTIME},
+    };
+    use nix::unistd::{getpgrp, tcgetpgrp};
+
+    // A background job must not try to change the foreground terminal.
+    if tcgetpgrp(input).is_ok_and(|group| group != getpgrp()) {
+        return Ok(false);
+    }
+    let mut fds = [PollFd::new(input.as_fd(), PollFlags::POLLIN)];
+    if poll(&mut fds, PollTimeout::ZERO)? != 0 {
+        return Ok(false);
     }
 
+    // Canonical mode hides partially typed lines from poll. Probe without
+    // reading or flushing any bytes, then restore the mode even on poll errors.
+    let original = tcgetattr(input)?;
+    let mut probe = original.clone();
+    probe.local_flags.remove(LocalFlags::ICANON);
+    probe.control_chars[VMIN as usize] = 1;
+    probe.control_chars[VTIME as usize] = 0;
+    tcsetattr(input, TCSANOW, &probe)?;
+    let ready = poll(&mut fds, PollTimeout::ZERO);
+    tcsetattr(input, TCSANOW, &original)?;
+    Ok(ready? == 0)
+}
+
+#[cfg(not(unix))]
+fn terminal_idle(_: &io::Stdin) -> Result<bool> {
+    // The release installer currently ships only for Unix.
+    Ok(false)
+}
+
+fn install(mut updater: AxoUpdater, version: Version) -> Result<()> {
     updater.configure_version_specifier(UpdateRequest::SpecificTag(format!("v{version}")));
     updater.disable_installer_output();
     writeln!(io::stderr(), "Updating rtree…")?;

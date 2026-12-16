@@ -29,6 +29,9 @@ chrono = "0.4"
 uuid = "1"
 axoupdater = { version = "0.10.2", default-features = false, features = ["blocking", "github_releases"] }
 
+[target.'cfg(unix)'.dependencies]
+nix = { version = "0.30", features = ["poll", "process", "term"] }
+
 [dev-dependencies]
 uuid = { version = "1", features = ["v4"] }
 

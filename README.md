@@ -57,8 +57,9 @@ Source installs aren't managed by the installer; update them with `git pull && c
 
 After a successful interactive command, installer-managed copies of `rtree` check GitHub
 in the background at most once a day. If a newer release is available, a later command
-offers to install it. Enter `y` to install the version shown or press Enter to skip
-for 24 hours. An update failure leaves the original command's exit code unchanged.
+offers to install it. If you have already started typing, the CLI leaves your input
+alone and waits for another command. Enter `y` at the prompt to install the version
+shown or press Enter to skip for 24 hours. An update failure leaves the original command's exit code unchanged.
 
 Set `RAWTREE_NO_UPDATE_CHECK=1` to disable these checks. They also stay off in CI
 (when `CI` is set), with `--json`, with redirected input or output, and for
