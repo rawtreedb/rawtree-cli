@@ -55,6 +55,21 @@ rtree update
 or `{"updated":false,"version":"<current>"}` when already on the latest release.
 Source installs aren't managed by the installer; update them with `git pull && cargo install --path .`.
 
+After a successful interactive command, official installer builds check GitHub
+in the background at most once a day. A later command shows any available update.
+
+- On macOS, enter `y` at the prompt to install the version shown or press Enter to
+  skip for 24 hours. If you have already started typing, the prompt waits for a
+  later command.
+- On Linux, run `rtree update` when you see the notice. The notice leaves your
+  terminal input untouched.
+
+An update failure leaves the original command's exit code unchanged.
+
+Set `RAWTREE_NO_UPDATE_CHECK=1` to disable these checks. They also stay off in CI
+(when `CI` is set), with `--json`, with redirected input or output, and for
+`rtree update` and `rtree completions`.
+
 ## Quick Start
 
 ```sh

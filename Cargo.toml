@@ -1,6 +1,6 @@
 [package]
 name = "rawtree-cli"
-version = "0.8.10"
+version = "0.8.11"
 edition = "2021"
 repository = "https://github.com/rawtreedb/rawtree-cli"
 
@@ -28,6 +28,9 @@ console = "0.16.2"
 chrono = "0.4"
 uuid = "1"
 axoupdater = { version = "0.10.2", default-features = false, features = ["blocking", "github_releases"] }
+
+[target.'cfg(unix)'.dependencies]
+nix = { version = "0.30", features = ["poll", "process", "term"] }
 
 [dev-dependencies]
 uuid = { version = "1", features = ["v4"] }

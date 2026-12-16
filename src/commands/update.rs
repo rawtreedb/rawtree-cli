@@ -4,11 +4,14 @@ use serde_json::json;
 
 use crate::output;
 
+mod notice;
+pub use notice::{offer_update, refresh_cache};
+
 const APP_NAME: &str = "rawtree-cli";
 const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 const INSTALL_COMMAND: &str = "curl --proto '=https' --tlsv1.2 -LsSf https://github.com/rawtreedb/rawtree-cli/releases/latest/download/rawtree-cli-installer.sh | sh";
 
-pub fn update(json_mode: bool) -> Result<()> {
+fn managed_updater() -> Result<AxoUpdater> {
     let mut updater = AxoUpdater::new_for(APP_NAME);
     match updater.load_receipt() {
         Ok(_) => {}
@@ -22,6 +25,11 @@ pub fn update(json_mode: bool) -> Result<()> {
     }
     let current_version: Version = CURRENT_VERSION.parse().context("invalid rtree version")?;
     updater.set_current_version(current_version)?;
+    Ok(updater)
+}
+
+pub fn update(json_mode: bool) -> Result<()> {
+    let mut updater = managed_updater()?;
     if json_mode {
         updater.disable_installer_output();
     } else {

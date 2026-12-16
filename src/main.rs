@@ -280,10 +280,24 @@ fn main() -> ExitCode {
     let mut cli = Cli::parse();
     cli.json = effective_json_mode(&cli, io::stdin().is_terminal());
     let json_mode = cli.json;
+    let offer_update = can_offer_update(&cli);
     match run(cli) {
-        Ok(code) => code,
+        Ok(code) => {
+            if offer_update && code == ExitCode::SUCCESS {
+                commands::update::offer_update();
+            }
+            code
+        }
         Err(error) => ExitCode::from(output::print_error(&error, json_mode) as u8),
     }
+}
+
+fn can_offer_update(cli: &Cli) -> bool {
+    !cli.json
+        && !matches!(
+            cli.command,
+            Command::Update { .. } | Command::Completions { .. }
+        )
 }
 
 fn effective_json_mode(cli: &Cli, stdin_is_terminal: bool) -> bool {
@@ -786,7 +800,12 @@ fn run(cli: Cli) -> Result<ExitCode> {
             Command::Ping => commands::ping::ping(&client, json),
             Command::Docs => commands::docs::docs(&client),
             Command::Status => commands::status::status(&url, json),
-            Command::Update => commands::update::update(json),
+            Command::Update {
+                refresh_cache: true,
+            } => commands::update::refresh_cache(),
+            Command::Update {
+                refresh_cache: false,
+            } => commands::update::update(json),
             Command::Open { database } => {
                 let ui_base_url = commands::open::resolve_ui_base_url(&url);
                 let organization = selection.effective_organization(&client);
@@ -939,6 +958,20 @@ mod tests {
             Scope::new(Some("team"), Some("prod"))
         );
         assert!(selection.saved_scope.borrow().is_none());
+    }
+
+    #[test]
+    fn update_offers_skip_json_updates_and_completions() {
+        for (args, expected) in [
+            (vec!["rtree", "status"], true),
+            (vec!["rtree", "status", "--json"], false),
+            (vec!["rtree", "update"], false),
+            (vec!["rtree", "update", "--refresh-cache"], false),
+            (vec!["rtree", "completions", "bash"], false),
+        ] {
+            let cli = Cli::try_parse_from(&args).unwrap();
+            assert_eq!(super::can_offer_update(&cli), expected, "{args:?}");
+        }
     }
 
     #[test]
