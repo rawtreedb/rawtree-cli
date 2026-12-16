@@ -51,7 +51,15 @@ impl Cache {
 }
 
 fn disabled() -> bool {
-    std::env::var_os("CI").is_some() || std::env::var_os("RAWTREE_NO_UPDATE_CHECK").is_some()
+    // A source build can replace the binary in ~/.cargo/bin without removing
+    // its receipt. Only binaries built by the tagged release workflow opt in.
+    const RELEASE_WORKFLOW: &str = concat!(
+        "rawtreedb/rawtree-cli/.github/workflows/release.yml@refs/tags/v",
+        env!("CARGO_PKG_VERSION")
+    );
+    option_env!("GITHUB_WORKFLOW_REF") != Some(RELEASE_WORKFLOW)
+        || std::env::var_os("CI").is_some()
+        || std::env::var_os("RAWTREE_NO_UPDATE_CHECK").is_some()
 }
 
 pub fn offer_update() {
@@ -110,25 +118,30 @@ fn check(background: bool) -> Result<()> {
             .spawn()?;
     } else if let Some(version) = cache.take_offer(now) {
         io::stdout().flush()?;
-        if !terminal_idle(&io::stdin())? {
-            return Ok(());
-        }
-        // Keep the nonblocking lock through confirmation. A skipped prompt must
-        // leave both shell input and the cached offer untouched.
-        let accepted = confirm(&mut io::stdin().lock(), &mut io::stderr().lock(), &version)?;
-        // A failed cooldown write must not discard an explicit answer.
-        let _ = cache.save(&path);
-        drop(lock);
-        if accepted {
-            install(updater, version)?;
-        } else {
-            writeln!(io::stderr(), "Skipped. Run `rtree update` anytime.")?;
+        if !cfg!(target_os = "macos") {
+            // Linux commits partially typed lines when leaving canonical mode.
+            // Show a notice without reading stdin or changing terminal settings.
+            writeln!(
+                io::stderr(),
+                "\nUpdate available   rtree {CURRENT_VERSION} → {version}\nRun `rtree update` to install it."
+            )?;
+            cache.save(&path)?;
+        } else if terminal_idle(&io::stdin())? {
+            // Leave the cached offer untouched if the user has started typing.
+            let accepted = confirm(&mut io::stdin().lock(), &mut io::stderr().lock(), &version)?;
+            let _ = cache.save(&path);
+            drop(lock);
+            if accepted {
+                install(updater, version)?;
+            } else {
+                writeln!(io::stderr(), "Skipped. Run `rtree update` anytime.")?;
+            }
         }
     }
     Ok(())
 }
 
-#[cfg(unix)]
+#[cfg(target_os = "macos")]
 fn terminal_idle(input: &impl std::os::fd::AsFd) -> Result<bool> {
     use nix::poll::{poll, PollFd, PollFlags, PollTimeout};
     use nix::sys::termios::{
@@ -160,9 +173,8 @@ fn terminal_idle(input: &impl std::os::fd::AsFd) -> Result<bool> {
     Ok(ready? == 0)
 }
 
-#[cfg(not(unix))]
+#[cfg(not(target_os = "macos"))]
 fn terminal_idle(_: &io::Stdin) -> Result<bool> {
-    // The release installer currently ships only for Unix.
     Ok(false)
 }
 

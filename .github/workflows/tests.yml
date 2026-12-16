@@ -31,6 +31,12 @@ jobs:
       - name: Run tests
         run: cargo test --locked
 
+      - name: Test automatic offers with the release build marker
+        run: |
+          version="$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].version')"
+          GITHUB_WORKFLOW_REF="rawtreedb/rawtree-cli/.github/workflows/release.yml@refs/tags/v$version" \
+            cargo test --locked --test update_prompt
+
   platform-integration:
     name: CLI against Platform Docker Compose
     if: github.repository == 'rawtreedb/rawtree-cli' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
